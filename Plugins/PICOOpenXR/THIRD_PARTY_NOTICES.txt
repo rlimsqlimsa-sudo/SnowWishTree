@@ -1,0 +1,38 @@
+PICO OpenXR Plugin Third-Party Notices
+======================================
+
+This plugin package contains a third-party component derived from the Khronos OpenXR SDK projects:
+
+1. Khronos OpenXR SDK / OpenXR-SDK-Source
+   Source repositories:
+   - https://github.com/KhronosGroup/OpenXR-SDK
+   - https://github.com/KhronosGroup/OpenXR-SDK-Source
+
+   Used by:
+   - Source/ThirdParty/PICOOpenXRLoader/include/openxr/*.h
+   - Source/ThirdParty/PICOOpenXRLoader/include/openxr_pico/private/ext_haptic_parametric.h
+   - Source/ThirdParty/PICOOpenXRLoader/libs/arm64-v8a/libopenxr_loader_pico.so
+
+   License:
+   - Apache-2.0 OR MIT, as indicated by the original file headers
+   - Copies of the upstream license texts are included at:
+     - Source/ThirdParty/Licenses/OpenXR-SDK.txt
+     - Source/ThirdParty/Licenses/OpenXR-SDK-MIT.txt
+
+   Modification notice:
+   - PICO distributes a modified OpenXR loader package in this plugin.
+   - PICO-specific extension declarations are included in
+     Source/ThirdParty/PICOOpenXRLoader/include/openxr/openxr_pico.h
+     and Source/ThirdParty/PICOOpenXRLoader/include/openxr_pico/.
+   - Original Khronos copyright and SPDX notices are preserved in
+     Khronos-derived source files.
+
+2. PICO proprietary components
+   - Source/PICOOpenXRPortal/AppLogSDK is proprietary PICO software.
+   - It is included in this package for plugin functionality and is not a
+     third-party open-source dependency.
+
+For additional provenance and redistribution details specific to the PICO OpenXR
+loader package, see:
+- Source/ThirdParty/PICOOpenXRLoader/NOTICE.txt
+- Source/ThirdParty/PICOOpenXRLoader.tps

@@ -1,0 +1,68 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "6.1.4",
+	"FriendlyName": "PICO Unreal MCP",
+	"Description": "PICO Unreal MCP provides editor-side MCP toolsets, skills, examples, and knowledge for PICO Unreal plugin workflows.",
+	"Category": "Virtual Reality",
+	"CreatedBy": "PICO",
+	"CreatedByURL": "https://www.picoxr.com/",
+	"DocsURL": "",
+	"MarketplaceURL": "",
+	"SupportURL": "https://developer-global.pico-interactive.com/",
+	"EngineVersion": "5.8.0",
+	"EnabledByDefault": false,
+	"CanContainContent": true,
+	"IsBetaVersion": true,
+	"Installed": true,
+	"SupportedTargetPlatforms": [
+		"Win64",
+		"Linux",
+		"Mac"
+	],
+	"Modules": [
+		{
+			"Name": "PICOUnrealMCP",
+			"Type": "EditorNoCommandlet",
+			"LoadingPhase": "PostEngineInit",
+			"TargetAllowList": [
+				"Editor"
+			]
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "ModelContextProtocol",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
+			"Name": "AllToolsets",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
+			"Name": "ToolsetRegistry",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
+			"Name": "EnhancedInput",
+			"Enabled": true
+		},
+		{
+			"Name": "XRBase",
+			"Enabled": true
+		},
+		{
+			"Name": "PICOController",
+			"Enabled": true
+		}
+	]
+}

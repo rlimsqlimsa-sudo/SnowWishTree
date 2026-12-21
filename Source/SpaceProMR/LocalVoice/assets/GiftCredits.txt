@@ -1,0 +1,4 @@
+Christmas Gifts XR
+Offline speech: Vosk Android 0.3.47 and vosk-model-small-cn-0.22, Alpha Cephei, Apache License 2.0 (see Apache-2.0.txt). https://alphacephei.com/vosk/
+
+Chibi Kitten With Bell - Tripo 3D vs SupaVoxel by Cato Berg (@catoberg13) https://sketchfab.com/models/e75473f853184396ab630f4819b8350e CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ - simplified, rigged and animated.

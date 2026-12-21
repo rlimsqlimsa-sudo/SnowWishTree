@@ -1,0 +1,22 @@
+app:
+  id: "7721721504953745423"
+  name: "雪夜许愿树"
+  slogan: "挥手点亮圣诞树，拍手走进雪夜，拆开属于你的惊喜。"
+  description: "让熟悉的房间飘起雪花。用右手捏起装饰，左手转动圣诞树，再挥手点亮彩灯。拍一拍手，雪夜广场从脚下展开。伸手摸摸跑来的小鹿，抬头看圣诞老人的雪橇飞过。接住礼物盒，对它说出愿望，试试召唤一只会陪你散步的小橘猫。体验需要手势追踪和空间数据权限，语音许愿需要麦克风权限。"
+  tags: [ "休闲益智" ]
+  category: "game"
+  icon: "assets/icon.jpg"
+  landscape: "assets/landscape.jpg"
+  detail_images: [ "assets/detail-1.jpg", "assets/detail-2.jpg", "assets/detail-3.jpg", "assets/detail-4.jpg", "assets/detail-5.jpg" ]
+  videos: [ { file: "assets/demo.mp4", cover: "assets/demo-cover.jpg" } ]
+version:
+  name: "1.1"
+  notes: "参加「圣诞空间奇境」征集赛。支持双手装饰圣诞树、挥手亮灯、拍手切换雪夜场景、小鹿互动、礼物雨和语音许愿。"
+build:
+  repo_url: "https://github.com/rlimsqlimsa-sudo/SnowWishTree"
+  repo_visibility: "private"
+  tech_stack: "ue"
+  ai_tool: "Codex CLI"
+  ai_model: "GPT-6"
+  features: [ "hand_tracking", "mixed_reality" ]
+  teammates: []

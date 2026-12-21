@@ -1,0 +1,16 @@
+.vibelab/
+
+/assets/
+/.pico-env.json
+/Saved/
+/Intermediate/
+/DerivedDataCache/
+/Binaries/
+/Plugins/*/Intermediate/
+/Plugins/*/Binaries/Win64/
+*.keystore
+*.jks
+.env*
+*.apk
+*.aab
+local.properties

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root xmlns:android="http://schemas.android.com/apk/res/android">
+ <androidManifestUpdates>
+  <addPermission android:name="android.permission.RECORD_AUDIO"/>
+  <addAttribute tag="application" name="android:roundIcon" value="@mipmap/wish_tree"/>
+  <loopElements tag="activity">
+   <setStringFromAttribute result="activityName" tag="$" name="android:name"/>
+   <setBoolIsEqual result="wishSplash" arg1="$S(activityName)" arg2="com.epicgames.unreal.SplashActivity"/>
+   <setBoolIsEqual result="wishGame" arg1="$S(activityName)" arg2="com.epicgames.unreal.GameActivity"/>
+   <setBoolOr result="wishEntry" arg1="$B(wishSplash)" arg2="$B(wishGame)"/>
+   <if condition="wishEntry"><true>
+    <addAttribute tag="$" name="android:icon" value="@mipmap/wish_tree"/>
+   </true></if>
+  </loopElements>
+ </androidManifestUpdates>
+ <gradleCopies>
+  <copyDir src="$S(PluginDir)/LocalVoice" dst="$S(BuildDir)/gradle/app/src/main"/>
+ </gradleCopies>
+ <gameActivityClassAdditions><insert><![CDATA[
+    private static native String nativeGiftText(String dir,byte[] samples);
+    private String wishDirectory() throws java.io.IOException {
+        String[] entries={"wishcn/README","wishcn/am/final.mdl","wishcn/conf/mfcc.conf","wishcn/conf/model.conf","wishcn/graph/disambig_tid.int","wishcn/graph/Gr.fst","wishcn/graph/HCLr.fst","wishcn/ivector/final.dubm","wishcn/ivector/final.ie","wishcn/ivector/final.mat","wishcn/ivector/global_cmvn.stats","wishcn/ivector/online_cmvn.conf","wishcn/ivector/splice.conf","wishcn/graph/phones/word_boundary.int"};
+        for(String name:entries){
+            java.io.File f=new java.io.File(getFilesDir(),name);
+            if(f.isFile() && f.length()>0)continue;
+            f.getParentFile().mkdirs();
+            java.io.File temp=new java.io.File(f.getPath()+".tmp");
+            try(java.io.InputStream in=getAssets().open(name); java.io.FileOutputStream out=new java.io.FileOutputStream(temp)){
+                byte[] buf=new byte[65536]; int read;
+                while((read=in.read(buf))>0)out.write(buf,0,read);
+            }
+            if(!temp.renameTo(f))throw new java.io.IOException();
+        }
+        return new java.io.File(getFilesDir(),"wishcn").getAbsolutePath();
+    }
+    private volatile byte[] wishOutput;
+    private volatile int wishStage;
+    public int christmasVoice(int action) {
+        if(action==0) return wishStage;
+        if(checkSelfPermission("android.permission.RECORD_AUDIO")!=0) {
+            runOnUiThread(()->requestPermissions(new String[]{"android.permission.RECORD_AUDIO"},7204));
+            return -1;
+        }
+        if(wishStage==1 || wishStage==2) return -1;
+        wishOutput=null;
+        wishStage=1;
+        new Thread(()->{
+            try {
+                int min=android.media.AudioRecord.getMinBufferSize(16000,16,2);
+                if(min<=0) throw new java.io.IOException();
+                android.media.AudioRecord mic=new android.media.AudioRecord(6,16000,16,2,Math.max(min,16384));
+                byte[] audio=new byte[96000];
+                try {
+                    mic.startRecording();
+                    for(int i=0;i<audio.length;){
+                        int n=mic.read(audio,i,Math.min(4096,audio.length-i));
+                        if(n<=0) throw new java.io.IOException();
+                        i+=n;
+                    }
+                } finally {mic.release();}
+                wishStage=2;
+                String result=nativeGiftText(wishDirectory(),audio);
+                if(result==null)throw new java.io.IOException();
+                String spoken=new org.json.JSONObject(result).optString("text","").replace(" ","");
+                wishOutput=spoken.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                wishStage=3;
+            } catch(Exception | LinkageError e) {
+                android.util.Log.e("LocalGift","Voice unavailable: "+e.getClass().getSimpleName());
+                wishOutput=new byte[0];wishStage=3;
+            }
+        },"ChristmasVoice").start();
+        return 1;
+    }
+    public byte[] christmasResult(){ byte[] out=wishOutput; wishOutput=null; wishStage=0; return out; }
+    private static native void nativeChristmasRestart();
+    private static long lastChristmasLaunch = -10000L;
+    private static void christmasLaunch(Intent intent) {
+        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastChristmasLaunch < 1200L) return;
+        lastChristmasLaunch = now;
+        nativeChristmasRestart();
+    }
+ ]]></insert></gameActivityClassAdditions>
+ <gameActivityOnCreateAdditions><insert><![CDATA[
+    // UE finishes a second launcher SplashActivity before forwarding its intent.
+    getApplication().registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
+        public void onActivityCreated(android.app.Activity a, android.os.Bundle state) {
+            if (state == null && a.getClass().getName().equals("com.epicgames.unreal.SplashActivity"))
+                christmasLaunch(a.getIntent());
+        }
+        public void onActivityStarted(android.app.Activity a) {}
+        public void onActivityResumed(android.app.Activity a) {}
+        public void onActivityPaused(android.app.Activity a) {}
+        public void onActivityStopped(android.app.Activity a) {}
+        public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) {}
+        public void onActivityDestroyed(android.app.Activity a) {}
+    });
+ ]]></insert></gameActivityOnCreateAdditions>
+ <gameActivityOnNewIntentAdditions><insert><![CDATA[
+    christmasLaunch(newIntent);
+ ]]></insert></gameActivityOnNewIntentAdditions>
+</root>

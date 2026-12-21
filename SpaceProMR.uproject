@@ -1,0 +1,79 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.8",
+  "Category": "",
+  "Description": "PICO Space Pro MR environment verification project",
+  "Plugins": [
+    {"Name":"MobileGaussianSplatting","Enabled":true},
+    {
+      "Name": "AndroidPermission",
+      "Enabled": true
+    },
+    {
+      "Name": "OpenXR",
+      "Enabled": true
+    },
+    {
+      "Name": "OpenXREyeTracker",
+      "Enabled": true
+    },
+    {
+      "Name": "OpenXRHandTracking",
+      "Enabled": true
+    },
+    {
+      "Name": "PICOController",
+      "Enabled": true,
+      "SupportedTargetPlatforms": [
+        "Win64",
+        "Linux",
+        "Android"
+      ]
+    },
+    {
+      "Name": "PICOOpenXR",
+      "Enabled": true
+    },
+    {
+      "Name": "PICOUnrealMCP",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ],
+      "SupportedTargetPlatforms": [
+        "Win64",
+        "Linux",
+        "Mac"
+      ]
+    },
+    {
+      "Name": "XRBase",
+      "Enabled": true
+    },
+    {
+      "Name": "PythonScriptPlugin",
+      "Enabled": true
+    }
+  ],
+  "TargetPlatforms": [
+    "Android",
+    "IOS",
+    "Linux",
+    "Mac",
+    "PS4",
+    "PS5",
+    "Windows",
+    "WindowsNoEditor",
+    "Switch",
+    "XboxOne",
+    "XSX",
+    "VisionOS"
+  ],
+  "Modules": [
+    {
+      "Name": "SpaceProMR",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    }
+  ]
+}

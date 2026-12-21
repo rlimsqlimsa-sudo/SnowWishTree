@@ -1,0 +1,472 @@
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Public/Platform.ush"
+
+struct FMobileGSChunkInfo
+{
+	float4 OriginRadius;
+	float4 ExtentPage;
+};
+
+StructuredBuffer<uint> PackedSplatWords;
+StructuredBuffer<uint> VisibleSplatIndices;
+StructuredBuffer<uint> SplatChunkIndices;
+StructuredBuffer<FMobileGSChunkInfo> ChunkData;
+
+float4x4 LocalToWorld;
+float4x4 RevealLocalToWorld;
+float RevealProgress;
+float RevealFloorZ;
+float3 AssetCenter;
+float PackedRadiusScale;
+float MaxProjectedRadius;
+float MinAlpha;
+float MinContribution;
+float MinPixelRadius;
+float SplatScale;
+float2 ViewportSize;
+uint ReferenceParityMode;
+uint PackedSplatStrideWords;
+uint SourceSplatCount;
+uint VisibleSplatCount;
+uint VisibleOffset;
+uint DebugMode;
+uint bApplySourceToUnrealConversion;
+
+struct FMobileGSVSOutput
+{
+	float4 Position : SV_Position;
+	float2 GaussianUV : TEXCOORD0;
+	nointerpolation float4 Color : COLOR0;
+};
+
+uint ReadUInt16(uint Word, uint Shift)
+{
+	return (Word >> Shift) & 0xffffu;
+}
+
+float DecodeUNorm16(uint Value)
+{
+	return float(Value) * (1.0 / 65535.0);
+}
+
+float DecodeSNorm8(uint Value)
+{
+	return (float(Value & 0xffu) * (2.0 / 255.0)) - 1.0;
+}
+
+float4 DecodeQuatLegacy(uint Word)
+{
+	float4 Q;
+	Q.x = DecodeSNorm8(Word);
+	Q.y = DecodeSNorm8(Word >> 8);
+	Q.z = DecodeSNorm8(Word >> 16);
+	Q.w = DecodeSNorm8(Word >> 24);
+	return normalize(Q);
+}
+
+float4 DecodeQuatSmallestThree(uint Word)
+{
+	float A = ((float((Word >> 20) & 0x3ffu) * (1.0 / 1023.0)) - 0.5) * sqrt(2.0);
+	float B = ((float((Word >> 10) & 0x3ffu) * (1.0 / 1023.0)) - 0.5) * sqrt(2.0);
+	float C = ((float(Word & 0x3ffu) * (1.0 / 1023.0)) - 0.5) * sqrt(2.0);
+	float M = sqrt(max(0.0, 1.0 - (A * A + B * B + C * C)));
+	uint Mode = Word >> 30;
+	if (Mode == 0u)
+	{
+		return normalize(float4(M, A, B, C));
+	}
+	if (Mode == 1u)
+	{
+		return normalize(float4(A, M, B, C));
+	}
+	if (Mode == 2u)
+	{
+		return normalize(float4(A, B, M, C));
+	}
+	return normalize(float4(A, B, C, M));
+}
+
+float4 DecodeQuat(uint LegacyWord, uint HighPrecisionWord)
+{
+	return HighPrecisionWord != 0u
+		? DecodeQuatSmallestThree(HighPrecisionWord)
+		: DecodeQuatLegacy(LegacyWord);
+}
+
+float3 RotateByQuat(float4 Q, float3 V)
+{
+	return V + 2.0 * cross(Q.xyz, cross(Q.xyz, V) + Q.w * V);
+}
+
+float3 ConvertSourcePositionToUnreal(float3 SourcePosition)
+{
+	return float3(SourcePosition.z, SourcePosition.x, -SourcePosition.y);
+}
+
+float3 ConvertSourceScaleToUnreal(float3 SourceScale)
+{
+	return float3(SourceScale.z, SourceScale.x, SourceScale.y);
+}
+
+float3 ConvertSourceVectorToUnreal(float3 SourceVector)
+{
+	return float3(SourceVector.z, SourceVector.x, -SourceVector.y);
+}
+
+float3 ClampTier0Anisotropy(float3 Radii)
+{
+	float MinRadius = max(min(Radii.x, min(Radii.y, Radii.z)), 1.0e-4);
+	float MaxAllowed = MinRadius * 64.0;
+	return min(Radii, float3(MaxAllowed, MaxAllowed, MaxAllowed));
+}
+
+float EffectiveRankFromRadii(float3 Radii)
+{
+	float3 S2 = max(Radii * Radii, float3(1.0e-10, 1.0e-10, 1.0e-10));
+	float Sum = S2.x + S2.y + S2.z;
+	float3 Q = S2 / max(Sum, 1.0e-10);
+	float Entropy = -(Q.x * log(Q.x) + Q.y * log(Q.y) + Q.z * log(Q.z));
+	return exp(Entropy);
+}
+
+float3 ConditionNeedleRadii(float3 Radii, float Opacity)
+{
+	float3 R = max(Radii, float3(1.0e-4, 1.0e-4, 1.0e-4));
+	float Erank = EffectiveRankFromRadii(R);
+	if (Erank < 1.04)
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
+	if (Erank >= 1.08)
+	{
+		return R;
+	}
+
+	float MaxR = max(R.x, max(R.y, R.z));
+	float MinR = min(R.x, min(R.y, R.z));
+	float MidR = R.x + R.y + R.z - MaxR - MinR;
+	float TargetMid = MaxR * lerp(0.18, 0.30, saturate(Opacity));
+	float ConditionedMid = max(MidR, TargetMid);
+	float ConditionedMin = max(MinR, ConditionedMid * 0.08);
+
+	float3 OutR = R;
+	if (R.x == MaxR)
+	{
+		OutR.x = MaxR;
+		if (R.y < R.z)
+		{
+			OutR.y = ConditionedMin;
+			OutR.z = ConditionedMid;
+		}
+		else
+		{
+			OutR.y = ConditionedMid;
+			OutR.z = ConditionedMin;
+		}
+	}
+	else if (R.y == MaxR)
+	{
+		OutR.y = MaxR;
+		if (R.x < R.z)
+		{
+			OutR.x = ConditionedMin;
+			OutR.z = ConditionedMid;
+		}
+		else
+		{
+			OutR.x = ConditionedMid;
+			OutR.z = ConditionedMin;
+		}
+	}
+	else
+	{
+		OutR.z = MaxR;
+		if (R.x < R.y)
+		{
+			OutR.x = ConditionedMin;
+			OutR.y = ConditionedMid;
+		}
+		else
+		{
+			OutR.x = ConditionedMid;
+			OutR.y = ConditionedMin;
+		}
+	}
+
+	return OutR;
+}
+
+float4 ConvertSourceRotationToUnreal(float4 SourceRotation)
+{
+	return normalize(float4(-SourceRotation.z, -SourceRotation.x, SourceRotation.y, SourceRotation.w));
+}
+
+float4 ClipFromLocal(float3 LocalPosition)
+{
+	return mul(float4(LocalPosition, 1.0), LocalToWorld);
+}
+
+float2 ProjectAxisLinearPixels(float4 CenterClip, float3 AxisLocal)
+{
+	float4 AxisClipDelta = mul(float4(AxisLocal, 0.0), LocalToWorld);
+	float SafeW = max(abs(CenterClip.w), 1.0e-5);
+	float InvW2 = 1.0 / (SafeW * SafeW);
+	float2 Dndc = ((AxisClipDelta.xy * CenterClip.w) - (CenterClip.xy * AxisClipDelta.w)) * InvW2;
+	return Dndc * ViewportSize * float2(0.5, -0.5);
+}
+
+bool BuildEllipseAxes(float2 VX, float2 VY, float2 VZ, float Opacity, out float2 Axis0, out float2 Axis1, out float AaFactor)
+{
+	float A0 = VX.x * VX.x + VY.x * VY.x + VZ.x * VZ.x;
+	float B0 = VX.x * VX.y + VY.x * VY.y + VZ.x * VZ.y;
+	float C0 = VX.y * VX.y + VY.y * VY.y + VZ.y * VZ.y;
+	// Gram determinant as squared minors avoids cancellation for edge-on splats.
+    float3 Minors = cross(float3(VX.x,VY.x,VZ.x),float3(VX.y,VY.y,VZ.y));
+    float DetOrig = dot(Minors,Minors);
+	float Contribution = Opacity * 6.2831853 * sqrt(max(DetOrig, 0.0));
+	if (ReferenceParityMode == 0u && Contribution < MinContribution)
+	{
+		return false;
+	}
+
+	float A = A0 + 0.3;
+	float B = B0;
+	float C = C0 + 0.3;
+	float DetBlur = DetOrig + 0.3 * (A0 + C0) + 0.09;
+	AaFactor = sqrt(max(DetOrig / max(DetBlur, 1.0e-6), 0.0));
+
+	float Mid = 0.5 * (A + C);
+	float Radius = length(float2((A - C) * 0.5, B));
+	float Lambda0 = Mid + Radius;
+	float Lambda1 = max(DetBlur / max(Lambda0, 0.3), 0.1);
+
+	float SmallerViewport = min(1024.0, min(ViewportSize.x, ViewportSize.y));
+	float MaxStdDev = ReferenceParityMode != 0u ? sqrt(8.0) : 2.0 * sqrt(2.0);
+	float L0 = min(MaxStdDev * sqrt(max(Lambda0, 0.0)) * SplatScale, min(SmallerViewport, MaxProjectedRadius));
+	float L1 = min(MaxStdDev * sqrt(max(Lambda1, 0.0)) * SplatScale, min(SmallerViewport, MaxProjectedRadius));
+	if (max(L0, L1) < MinPixelRadius)
+	{
+		return false;
+	}
+
+	float2 Dir0 = abs(B) > 1.0e-4 ? normalize(A >= C ? float2(Lambda0 - C, B) : float2(B, Lambda0 - A)) : (A >= C ? float2(1.0, 0.0) : float2(0.0, 1.0));
+	float2 Dir1 = float2(-Dir0.y, Dir0.x);
+	Axis0 = Dir0 * L0;
+	Axis1 = Dir1 * L1;
+	return true;
+}
+
+float ComputeCornerClip(float Alpha)
+{
+	float AlphaClip = max(MinAlpha, 1.0e-6);
+	return min(1.0, sqrt(max(0.0, log(max(Alpha, AlphaClip) / AlphaClip))) * 0.5);
+}
+
+FMobileGSVSOutput MainVS(uint VertexId : SV_VertexID, uint BatchId : SV_InstanceID)
+{
+    uint InstanceId = BatchId*256u + (VertexId>>2u);
+	FMobileGSVSOutput Output;
+	Output.Position = float4(2.0, 2.0, 0.0, 1.0);
+	Output.GaussianUV = float2(0.0, 0.0);
+	Output.Color = float4(0.0, 0.0, 0.0, 0.0);
+
+	if (InstanceId >= VisibleSplatCount)
+	{
+		return Output;
+	}
+
+	uint SplatIndex = VisibleSplatIndices[VisibleOffset + InstanceId];
+	if (SplatIndex >= SourceSplatCount)
+	{
+		return Output;
+	}
+
+	uint WordBase = SplatIndex * PackedSplatStrideWords;
+	uint W0 = PackedSplatWords[WordBase + 0];
+	uint W1 = PackedSplatWords[WordBase + 1];
+	uint W2 = PackedSplatWords[WordBase + 2];
+	uint W3 = PackedSplatWords[WordBase + 3];
+	uint W4 = PackedSplatWords[WordBase + 4];
+	uint W5 = PackedSplatStrideWords > 5u ? PackedSplatWords[WordBase + 5] : 0u;
+
+	float Opacity = float((W3 >> 24) & 0xffu) * (1.0 / 255.0);
+	if (Opacity < MinAlpha)
+	{
+		return Output;
+	}
+
+	float4 DecodedColor = float4(
+		float(W3 & 0xffu) * (1.0 / 255.0),
+		float((W3 >> 8) & 0xffu) * (1.0 / 255.0),
+		float((W3 >> 16) & 0xffu) * (1.0 / 255.0),
+		Opacity);
+
+	if (DebugMode == 1u)
+	{
+		uint GridColumns = 160u;
+		uint DebugInstance = InstanceId % (GridColumns * 90u);
+		float2 Grid = float2(DebugInstance % GridColumns, DebugInstance / GridColumns);
+		float2 Corners[4] =
+		{
+			float2(-1.0, -1.0),
+			float2( 1.0, -1.0),
+			float2(-1.0,  1.0),
+			float2( 1.0,  1.0)
+		};
+	float2 Corner = Corners[VertexId & 3u];
+		float2 CenterNdc = float2(-0.95, 0.90) + (Grid / float2(159.0, 89.0)) * float2(1.90, -1.75);
+		Output.Position = float4(CenterNdc + Corner * 0.0045, 0.5, 1.0);
+		Output.GaussianUV = Corner * 1.5;
+		Output.Color = float4(DecodedColor.rgb, 0.85);
+		return Output;
+	}
+
+	uint ChunkIndex = SplatChunkIndices[SplatIndex];
+	FMobileGSChunkInfo Chunk = ChunkData[ChunkIndex];
+	float3 NormalizedPosition = float3(
+		DecodeUNorm16(ReadUInt16(W0, 0)),
+		DecodeUNorm16(ReadUInt16(W0, 16)),
+		DecodeUNorm16(ReadUInt16(W1, 0)));
+	float3 Radii = float3(
+		DecodeUNorm16(ReadUInt16(W1, 16)),
+		DecodeUNorm16(ReadUInt16(W2, 0)),
+		DecodeUNorm16(ReadUInt16(W2, 16))) * PackedRadiusScale;
+
+	float3 CenterLocal = Chunk.OriginRadius.xyz + ((NormalizedPosition * 2.0) - 1.0) * max(Chunk.ExtentPage.xyz, float3(0.001, 0.001, 0.001)) - AssetCenter;
+	if (bApplySourceToUnrealConversion != 0u)
+	{
+		CenterLocal = ConvertSourcePositionToUnreal(CenterLocal);
+	}
+	if (ReferenceParityMode == 0u)
+	{
+		Radii = ConditionNeedleRadii(Radii, DecodedColor.a);
+		if (max(Radii.x, max(Radii.y, Radii.z)) <= 0.0)
+		{
+			return Output;
+		}
+		Radii = ClampTier0Anisotropy(Radii);
+	}
+
+    float4 CenterClip = ClipFromLocal(CenterLocal);
+    if (DebugMode != 2u && CenterClip.w <= 1.0e-4) return Output;
+#if SHADING_PATH_MOBILE
+    // Bound each projected ellipse before quaternion decoding. For each NDC
+    // derivative use max sigma times the norm of the projection gradient.
+    if (DebugMode == 0u && ReferenceParityMode != 0u && any(abs(CenterClip.xy)>CenterClip.w)) {
+        float2 ndc = CenterClip.xy / CenterClip.w;
+        float3 dw = float3(LocalToWorld[0][3],LocalToWorld[1][3],LocalToWorld[2][3]);
+        float3 dx = float3(LocalToWorld[0][0],LocalToWorld[1][0],LocalToWorld[2][0])-ndc.x*dw;
+        float3 dy = float3(LocalToWorld[0][1],LocalToWorld[1][1],LocalToWorld[2][1])-ndc.y*dw;
+        float sigma = max(Radii.x,max(Radii.y,Radii.z));
+        float2 pad = 4.1 * SplatScale * (sigma * sqrt(float2(dot(dx,dx),dot(dy,dy))) / CenterClip.w + 1.2 / ViewportSize);
+        if (any(abs(ndc)>1.015+pad)) return Output;
+    }
+#endif
+    if (RevealProgress < .9999) {
+    float Height = max(0.0, mul(float4(CenterLocal,1), RevealLocalToWorld).z - RevealFloorZ);
+    float Level = saturate(log(1.0 + Height / 100.0) / log(181.0));
+    float Seed = frac(sin(dot(CenterLocal,float3(0.1271,0.3117,0.0747))) * 43758.5453);
+    float Front = RevealProgress * 1.22 - 0.11;
+    float Reveal = smoothstep(Level - 0.07, Level + 0.07, Front + (Seed-.5)*.08);
+    if (Reveal < .001) return Output;
+    float Edge = 4 * Reveal * (1-Reveal);
+    DecodedColor.a *= Reveal;
+    DecodedColor.rgb = lerp(DecodedColor.rgb, float3(1.4, .76, .24), Edge * .55);
+    // Splats gather out of small luminous particles along the moving front.
+    Radii *= lerp(.12, 1.0, Reveal);
+    }
+
+	if (DebugMode == 2u)
+	{
+		float2 Corners[4] =
+		{
+			float2(-1.0, -1.0),
+			float2( 1.0, -1.0),
+			float2(-1.0,  1.0),
+			float2( 1.0,  1.0)
+		};
+	float2 Corner = Corners[VertexId & 3u];
+		float SafeW = max(abs(CenterClip.w), 1.0e-4);
+		float2 CenterNdc = CenterClip.xy / SafeW;
+		float2 PixelOffset = Corner * 8.0;
+		float2 NdcOffset = PixelOffset / max(ViewportSize, float2(1.0, 1.0)) * float2(2.0, -2.0);
+		Output.Position = float4(CenterNdc + NdcOffset, 0.35, 1.0);
+		Output.GaussianUV = Corner * 1.5;
+		Output.Color = CenterClip.w >= 0.0
+			? float4(float3(1.0, 0.0, 1.0), 0.95)
+			: float4(float3(0.0, 1.0, 1.0), 0.95);
+		return Output;
+	}
+
+	if (CenterClip.w <= 1.0e-4)
+	{
+		return Output;
+	}
+
+	float4 Q = DecodeQuat(W4, W5);
+
+	 // Transform the two projection gradients into Gaussian space (J R S).
+    float invW = rcp(CenterClip.w);
+    float3 gradW = float3(LocalToWorld[0][3],LocalToWorld[1][3],LocalToWorld[2][3]);
+    float3 gx = float3(LocalToWorld[0][0],LocalToWorld[1][0],LocalToWorld[2][0]) - CenterClip.x*invW*gradW;
+    float3 gy = float3(LocalToWorld[0][1],LocalToWorld[1][1],LocalToWorld[2][1]) - CenterClip.y*invW*gradW;
+    if (bApplySourceToUnrealConversion != 0u) {
+        gx = float3(gx.y,-gx.z,gx.x);
+        gy = float3(gy.y,-gy.z,gy.x);
+    }
+    float4 inverseQ = float4(-Q.xyz,Q.w);
+    gx = RotateByQuat(inverseQ,gx)*Radii*(0.5*ViewportSize.x*invW);
+    gy = RotateByQuat(inverseQ,gy)*Radii*(-0.5*ViewportSize.y*invW);
+float2 Axis0;
+	float2 Axis1;
+	float AaFactor = 1.0;
+	if (!BuildEllipseAxes(
+		float2(gx.x,gy.x),
+		float2(gx.y,gy.y),
+		float2(gx.z,gy.z),
+		DecodedColor.a,
+		Axis0,
+		Axis1,
+		AaFactor))
+	{
+		return Output;
+	}
+
+	float2 Corners[4] =
+	{
+		float2(-1.0, -1.0),
+		float2( 1.0, -1.0),
+		float2(-1.0,  1.0),
+		float2( 1.0,  1.0)
+	};
+
+	float2 ExtentNdc = (abs(Axis0) + abs(Axis1)) * 2.0 / max(ViewportSize, float2(1,1));
+	if (any(abs(CenterClip.xy / CenterClip.w) > 1.0 + ExtentNdc)) return Output;
+	float2 Corner = Corners[VertexId & 3u];
+	float CornerClip = ComputeCornerClip(DecodedColor.a * AaFactor);
+	Corner *= CornerClip;
+	float2 PixelOffset = Axis0 * Corner.x + Axis1 * Corner.y;
+	float2 NdcOffset = PixelOffset / max(ViewportSize, float2(1.0, 1.0)) * float2(2.0, -2.0);
+	Output.Position = float4(CenterClip.xy + NdcOffset * CenterClip.w, CenterClip.z, CenterClip.w);
+	Output.GaussianUV = ReferenceParityMode != 0u ? Corner * sqrt(8.0) : Corner;
+	Output.Color = float4(pow(max(DecodedColor.rgb, 0.0), 2.2), DecodedColor.a * AaFactor);
+	return Output;
+}
+
+float4 MainPS(FMobileGSVSOutput Input) : SV_Target0
+{
+	float Radius2 = dot(Input.GaussianUV, Input.GaussianUV);
+	float RadiusLimit = ReferenceParityMode != 0u ? 8.0 : 1.0;
+	if (Radius2 > RadiusLimit)
+	{
+		discard;
+	}
+	float Kernel = ReferenceParityMode != 0u
+		? exp(-0.5 * Radius2)
+		: (exp(Radius2 * -4.0) - exp(-4.0)) * (1.0 / (1.0 - exp(-4.0)));
+	float Alpha = Input.Color.a * Kernel;
+	clip(Alpha - MinAlpha);
+	return float4(Input.Color.rgb * Alpha, Alpha);
+}
+
+
